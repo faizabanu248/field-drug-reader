@@ -1,0 +1,24 @@
+# Python & virtual environments
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Local datasets & generated archives (too large / raw photos)
+dataset/
+dataset pic/
+dataset_synthetic/
+*.zip
+debug_*
+
+# Environment & secrets
+.env
+.env.*
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

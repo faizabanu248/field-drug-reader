@@ -1,0 +1,368 @@
+{% extends "base.html" %}
+{% block title %}History — Field Drug Reader{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div>
+    <div class="page-eyebrow">Records &amp; Analytics</div>
+    <h1 class="page-title">History</h1>
+    <p class="page-desc">
+      Browse saved screening records, inspect outcome distribution and daily volume, and export CSV, JSON, or PDF reports.
+    </p>
+  </div>
+  <div class="header-actions">
+    <a href="/api/records/export.csv" class="btn btn-secondary btn-sm">
+      <i data-lucide="download"></i> CSV
+    </a>
+    <a href="/api/records/export.json" class="btn btn-secondary btn-sm">
+      <i data-lucide="braces"></i> JSON
+    </a>
+    <a href="/" class="btn btn-primary btn-sm">
+      <i data-lucide="plus"></i> New scan
+    </a>
+  </div>
+</header>
+
+<div class="container" style="padding-top:8px;">
+  <div class="kpi-strip">
+    <div class="kpi-card">
+      <div class="kpi-top">Total screenings</div>
+      <div class="kpi-num" id="kpiTotal">0</div>
+      <div class="kpi-sub">All saved records</div>
+    </div>
+    <div class="kpi-card neg">
+      <div class="kpi-top">Negative</div>
+      <div class="kpi-num" id="kpiNegative">0</div>
+      <div class="kpi-sub" id="kpiNegPct">0%</div>
+    </div>
+    <div class="kpi-card pos">
+      <div class="kpi-top">Positive</div>
+      <div class="kpi-num" id="kpiPositive">0</div>
+      <div class="kpi-sub" id="kpiPosPct">0%</div>
+    </div>
+    <div class="kpi-card inc">
+      <div class="kpi-top">Inconclusive</div>
+      <div class="kpi-num" id="kpiInconclusive">0</div>
+      <div class="kpi-sub" id="kpiIncPct">0%</div>
+    </div>
+  </div>
+
+  <div class="charts-grid">
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">Outcomes</h2>
+          <p class="panel-sub">Distribution across stored records</p>
+        </div>
+      </div>
+      <div class="panel-body">
+        <div class="donut-layout">
+          <div class="donut-wrap">
+            <svg class="donut-svg" viewBox="0 0 148 148" id="donutSvg" aria-label="Outcome distribution chart"></svg>
+            <div class="donut-center">
+              <span class="donut-total" id="donutTotal">0</span>
+              <span class="donut-caption">Total</span>
+            </div>
+          </div>
+          <div class="donut-legend" id="donutLegend"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">Volume</h2>
+          <p class="panel-sub">Screenings per active day</p>
+        </div>
+      </div>
+      <div class="panel-body" id="volumeMount"></div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <div class="panel-head">
+      <div>
+        <h2 class="panel-title">Records</h2>
+        <p class="panel-sub">Select a row to view full diagnostics and image preview</p>
+      </div>
+      <span class="panel-tag" id="filteredCountTag">0 records</span>
+    </div>
+
+    <div class="filter-bar">
+      <div class="search-wrap">
+        <i data-lucide="search"></i>
+        <input type="text" id="filterQ" class="input" placeholder="Search operator, ID, or hash...">
+      </div>
+      <select id="filterResult" class="select" aria-label="Filter by outcome">
+        <option value="">All outcomes</option>
+        <option value="negative">Negative</option>
+        <option value="positive">Positive</option>
+        <option value="inconclusive">Inconclusive</option>
+      </select>
+      <input type="date" id="filterFrom" class="input" aria-label="From date">
+      <input type="date" id="filterTo" class="input" aria-label="To date">
+      <button type="button" id="resetFiltersBtn" class="btn btn-secondary btn-sm" style="height:36px;">Reset</button>
+    </div>
+
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Image</th>
+            <th>Timestamp</th>
+            <th>Operator</th>
+            <th>Outcome</th>
+            <th>Confidence</th>
+            <th>SHA-256</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="recordsTbody">
+          <tr>
+            <td colspan="8" style="text-align:center;padding:28px;color:var(--text-muted);">Loading...</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="pagination-bar">
+      <span id="pageInfo">Showing 0–0 of 0</span>
+      <div class="pagination-btns">
+        <button type="button" id="prevPageBtn" class="btn btn-secondary btn-sm" disabled>Previous</button>
+        <button type="button" id="nextPageBtn" class="btn btn-secondary btn-sm" disabled>Next</button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div id="drawerBackdrop" class="drawer-backdrop"></div>
+<aside id="detailDrawer" class="drawer" aria-label="Record details" aria-hidden="true">
+  <div class="drawer-head">
+    <h3 id="drawerTitle">Record</h3>
+    <button type="button" id="closeDrawerBtn" class="drawer-close" aria-label="Close">
+      <i data-lucide="x" style="width:15px;height:15px;"></i>
+    </button>
+  </div>
+  <div class="drawer-body" id="drawerBody"></div>
+  <div class="drawer-foot" id="drawerFoot"></div>
+</aside>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const {
+    esc, copyText, icons, countUp, formatDate, resultBadge,
+    renderQualityChecks, renderOutcomeDonut, renderVolumeChart,
+  } = window.FDR;
+
+  const tbody = document.getElementById("recordsTbody");
+  const filterQ = document.getElementById("filterQ");
+  const filterResult = document.getElementById("filterResult");
+  const filterFrom = document.getElementById("filterFrom");
+  const filterTo = document.getElementById("filterTo");
+  const resetBtn = document.getElementById("resetFiltersBtn");
+  const prevBtn = document.getElementById("prevPageBtn");
+  const nextBtn = document.getElementById("nextPageBtn");
+  const pageInfo = document.getElementById("pageInfo");
+  const filteredCountTag = document.getElementById("filteredCountTag");
+
+  const drawer = document.getElementById("detailDrawer");
+  const drawerBackdrop = document.getElementById("drawerBackdrop");
+  const drawerTitle = document.getElementById("drawerTitle");
+  const drawerBody = document.getElementById("drawerBody");
+  const drawerFoot = document.getElementById("drawerFoot");
+  const closeDrawerBtn = document.getElementById("closeDrawerBtn");
+
+  const PAGE_SIZE = 15;
+  let offset = 0;
+  let filteredTotal = 0;
+  let selectedId = null;
+  let summaryLoaded = false;
+
+  function pctLabel(part, total) {
+    return total ? `${Math.round((part / total) * 100)}% of total` : "0% of total";
+  }
+
+  function closeDrawer() {
+    drawer.classList.remove("open");
+    drawerBackdrop.classList.remove("open");
+    drawer.setAttribute("aria-hidden", "true");
+    selectedId = null;
+    tbody.querySelectorAll("tr.selected").forEach((r) => r.classList.remove("selected"));
+  }
+
+  closeDrawerBtn.addEventListener("click", closeDrawer);
+  drawerBackdrop.addEventListener("click", closeDrawer);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && drawer.classList.contains("open")) closeDrawer();
+  });
+
+  async function openRecord(id) {
+    selectedId = id;
+    tbody.querySelectorAll("tr").forEach((tr) => {
+      tr.classList.toggle("selected", Number(tr.dataset.id) === Number(id));
+    });
+
+    drawerTitle.textContent = `Record #${id}`;
+    drawerBody.innerHTML = `<div style="padding:24px;text-align:center;color:var(--text-muted);">Loading...</div>`;
+    drawerFoot.innerHTML = "";
+    drawer.classList.add("open");
+    drawerBackdrop.classList.add("open");
+    drawer.setAttribute("aria-hidden", "false");
+
+    try {
+      const resp = await fetch(`/api/records/${encodeURIComponent(id)}`);
+      const rec = await resp.json();
+      if (!resp.ok) {
+        drawerBody.innerHTML = `<div class="alert">${esc(rec.error || "Record not found.")}</div>`;
+        return;
+      }
+
+      const confPct = rec.confidence != null ? `${Math.round(Number(rec.confidence) * 100)}%` : "—";
+      const pPos = rec.p_positive != null ? `${(Number(rec.p_positive) * 100).toFixed(1)}%` : "—";
+
+      drawerBody.innerHTML = `
+        <img class="drawer-img" src="${esc(rec.image_url || `/images/${rec.id}`)}" alt="Record ${esc(rec.id)}">
+        <div class="kv-grid">
+          <div class="kv-item"><div class="kv-label">Outcome</div><div class="kv-val">${resultBadge(rec.result)}</div></div>
+          <div class="kv-item"><div class="kv-label">Confidence</div><div class="kv-val num">${esc(confPct)}</div></div>
+          <div class="kv-item"><div class="kv-label">Operator</div><div class="kv-val">${esc(rec.operator || "—")}</div></div>
+          <div class="kv-item"><div class="kv-label">Model · P(+)</div><div class="kv-val num">${esc(rec.model_name || "SVM (RBF)")} · ${esc(pPos)}</div></div>
+          <div class="kv-item" style="grid-column:span 2;"><div class="kv-label">Timestamp</div><div class="kv-val">${esc(formatDate(rec.timestamp))}</div></div>
+        </div>
+        <div class="hash-box" style="margin-bottom:16px;">
+          <div class="hash-box-head">
+            <span>SHA-256</span>
+            <button type="button" id="drawerCopyHash" class="btn btn-ghost btn-sm" style="height:22px;padding:0 6px;">Copy</button>
+          </div>
+          <code>${esc(rec.sha256)}</code>
+        </div>
+        <div class="qc-title">Quality checks</div>
+        ${renderQualityChecks(rec.quality_checks)}
+      `;
+
+      drawerFoot.innerHTML = `
+        <a href="/api/records/${encodeURIComponent(rec.id)}/report.pdf" class="btn btn-secondary" target="_blank" rel="noopener" style="flex:1;">PDF report</a>
+        <a href="/verify?id=${encodeURIComponent(rec.id)}" class="btn btn-primary" style="flex:1;">Verify hash</a>
+      `;
+      document.getElementById("drawerCopyHash").addEventListener("click", () => copyText(rec.sha256, "SHA-256"));
+      icons();
+    } catch (err) {
+      drawerBody.innerHTML = `<div class="alert">Failed to load record.</div>`;
+    }
+  }
+
+  async function loadRecords() {
+    const params = new URLSearchParams();
+    if (filterQ.value.trim()) params.set("q", filterQ.value.trim());
+    if (filterResult.value) params.set("result", filterResult.value);
+    if (filterFrom.value) params.set("date_from", filterFrom.value);
+    if (filterTo.value) params.set("date_to", filterTo.value);
+    params.set("limit", String(PAGE_SIZE));
+    params.set("offset", String(offset));
+
+    try {
+      const resp = await fetch(`/api/records?${params.toString()}`);
+      const data = await resp.json();
+      const rows = Array.isArray(data.records) ? data.records : [];
+      filteredTotal = Number(data.filtered_total) || 0;
+      const summary = data.summary || { total: 0, positive: 0, negative: 0, inconclusive: 0 };
+
+      if (!summaryLoaded) {
+        countUp(document.getElementById("kpiTotal"), summary.total, 500);
+        countUp(document.getElementById("kpiNegative"), summary.negative, 500);
+        countUp(document.getElementById("kpiPositive"), summary.positive, 500);
+        countUp(document.getElementById("kpiInconclusive"), summary.inconclusive, 500);
+        summaryLoaded = true;
+      } else {
+        document.getElementById("kpiTotal").textContent = summary.total;
+        document.getElementById("kpiNegative").textContent = summary.negative;
+        document.getElementById("kpiPositive").textContent = summary.positive;
+        document.getElementById("kpiInconclusive").textContent = summary.inconclusive;
+      }
+
+      document.getElementById("kpiNegPct").textContent = pctLabel(summary.negative, summary.total);
+      document.getElementById("kpiPosPct").textContent = pctLabel(summary.positive, summary.total);
+      document.getElementById("kpiIncPct").textContent = pctLabel(summary.inconclusive, summary.total);
+
+      renderOutcomeDonut(
+        document.getElementById("donutSvg"),
+        document.getElementById("donutLegend"),
+        document.getElementById("donutTotal"),
+        summary
+      );
+      renderVolumeChart(document.getElementById("volumeMount"), data.daily || []);
+
+      filteredCountTag.textContent = `${filteredTotal} record${filteredTotal === 1 ? "" : "s"}`;
+
+      if (!rows.length) {
+        tbody.innerHTML = `<tr><td colspan="8"><div class="empty-box"><h4>No matching records</h4><p>Try clearing your filters or run a new scan.</p></div></td></tr>`;
+      } else {
+        tbody.innerHTML = rows.map((r) => {
+          const shortHash = r.sha256 ? `${r.sha256.slice(0, 10)}…${r.sha256.slice(-6)}` : "—";
+          const conf = r.confidence != null ? `${Math.round(Number(r.confidence) * 100)}%` : "—";
+          const sel = Number(selectedId) === Number(r.id) ? "selected" : "";
+          return `
+            <tr data-id="${esc(r.id)}" class="${sel}">
+              <td class="mono num" style="font-weight:500;">#${esc(r.id)}</td>
+              <td><img class="table-thumb" src="${esc(r.image_url || `/images/${r.id}`)}" alt="" loading="lazy"></td>
+              <td style="white-space:nowrap;color:var(--text-secondary);">${esc(formatDate(r.timestamp))}</td>
+              <td>${esc(r.operator || "—")}</td>
+              <td>${resultBadge(r.result)}</td>
+              <td class="num" style="font-weight:500;">${esc(conf)}</td>
+              <td class="mono" style="font-size:11.5px;color:var(--text-muted);" title="${esc(r.sha256)}">${esc(shortHash)}</td>
+              <td onclick="event.stopPropagation();" style="text-align:right;">
+                <a href="/verify?id=${encodeURIComponent(r.id)}" class="btn btn-ghost btn-sm">Verify</a>
+              </td>
+            </tr>
+          `;
+        }).join("");
+
+        tbody.querySelectorAll("tr[data-id]").forEach((tr) => {
+          tr.addEventListener("click", () => openRecord(tr.dataset.id));
+        });
+      }
+
+      const start = filteredTotal ? offset + 1 : 0;
+      const end = Math.min(filteredTotal, offset + rows.length);
+      pageInfo.textContent = `Showing ${start}–${end} of ${filteredTotal}`;
+      prevBtn.disabled = offset <= 0;
+      nextBtn.disabled = offset + PAGE_SIZE >= filteredTotal;
+      icons();
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--fail);">Unable to load records.</td></tr>`;
+    }
+  }
+
+  let debounce = null;
+  filterQ.addEventListener("input", () => {
+    clearTimeout(debounce);
+    debounce = setTimeout(() => { offset = 0; loadRecords(); }, 200);
+  });
+  [filterResult, filterFrom, filterTo].forEach((el) => {
+    el.addEventListener("change", () => { offset = 0; loadRecords(); });
+  });
+  resetBtn.addEventListener("click", () => {
+    filterQ.value = "";
+    filterResult.value = "";
+    filterFrom.value = "";
+    filterTo.value = "";
+    offset = 0;
+    loadRecords();
+  });
+  prevBtn.addEventListener("click", () => {
+    offset = Math.max(0, offset - PAGE_SIZE);
+    loadRecords();
+  });
+  nextBtn.addEventListener("click", () => {
+    offset += PAGE_SIZE;
+    loadRecords();
+  });
+
+  loadRecords();
+});
+</script>
+{% endblock %}

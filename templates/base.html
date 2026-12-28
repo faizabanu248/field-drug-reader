@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Field Drug Reader{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">
+          <i data-lucide="scan-line" style="width:15px;height:15px;"></i>
+        </span>
+        <span class="brand-name">Field Drug Reader</span>
+      </a>
+
+      <button type="button" id="mobileMenuBtn" class="mobile-menu-btn" aria-label="Toggle navigation" aria-expanded="false">
+        <i data-lucide="menu" style="width:16px;height:16px;"></i>
+      </button>
+
+      <nav class="nav-links" id="navLinks" aria-label="Primary navigation">
+        <a href="/" class="nav-link {{ 'active' if request.path == '/' }}">
+          Dashboard
+        </a>
+        <a href="/history" class="nav-link {{ 'active' if request.path == '/history' }}">
+          History
+        </a>
+        <a href="/verify" class="nav-link {{ 'active' if request.path == '/verify' }}">
+          Verification
+        </a>
+        <span class="nav-status" title="{{ 'Active classifier: ' ~ model_name if model_ready else 'Classifier not loaded' }}">
+          <span class="status-led {{ '' if model_ready else 'offline' }}"></span>
+          {% if model_ready %}
+            {{ model_name }}{% if model_tau %} · {{ "%.0f"|format(model_tau * 100) }}%{% endif %}
+          {% else %}
+            Offline
+          {% endif %}
+        </span>
+      </nav>
+    </div>
+  </header>
+
+  <main class="main page-enter">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer>
+    Presumptive colorimetric screening aid only — not a confirmatory or forensic test. Original image bytes are SHA-256 hashed before analysis.
+  </footer>
+
+  <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js" defer></script>
+  <script src="{{ url_for('static', filename='main.js') }}" defer></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

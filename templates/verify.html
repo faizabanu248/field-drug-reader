@@ -1,0 +1,339 @@
+{% extends "base.html" %}
+{% block title %}Verification — Field Drug Reader{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div>
+    <div class="page-eyebrow">Audit Integrity</div>
+    <h1 class="page-title">Verification</h1>
+    <p class="page-desc">
+      Recompute the SHA-256 digest of any image file and compare it in constant time against the stored screening record.
+    </p>
+  </div>
+</header>
+
+<div class="container" style="padding-top:8px;">
+  <div class="protocol-bar" id="protocolBar">
+    <div class="protocol-step" data-pstep="0">
+      <span class="protocol-num">01</span>
+      <div>
+        <h4>Locate record</h4>
+        <p>Load stored SHA-256 digest.</p>
+      </div>
+    </div>
+    <div class="protocol-step" data-pstep="1">
+      <span class="protocol-num">02</span>
+      <div>
+        <h4>Read bytes</h4>
+        <p>Ingest exact file without re-encoding.</p>
+      </div>
+    </div>
+    <div class="protocol-step" data-pstep="2">
+      <span class="protocol-num">03</span>
+      <div>
+        <h4>Recompute hash</h4>
+        <p>Generate SHA-256 digest.</p>
+      </div>
+    </div>
+    <div class="protocol-step" data-pstep="3">
+      <span class="protocol-num">04</span>
+      <div>
+        <h4>Compare</h4>
+        <p>Constant-time match check.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="verify-grid">
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">Check file</h2>
+          <p class="panel-sub">Enter Record ID and drop the image file</p>
+        </div>
+      </div>
+
+      <div class="panel-body">
+        <form id="verifyForm" novalidate>
+          <div class="field" style="margin-top:0;">
+            <label class="field-label" for="recordIdInput">Record ID</label>
+            <input type="number" id="recordIdInput" class="input mono" min="1" step="1"
+                   placeholder="e.g., 1" value="{{ preset_id if preset_id else '' }}" required>
+          </div>
+
+          <div class="field">
+            <label class="field-label">Image file</label>
+            <input type="file" id="verifyFileInput" accept="image/*" class="sr-only">
+            <div id="verifyDrop" class="dropzone" tabindex="0" role="button" aria-label="Upload image to verify">
+              <div id="verifyDropEmpty">
+                <div class="dropzone-icon">
+                  <i data-lucide="upload" style="width:17px;height:17px;"></i>
+                </div>
+                <p class="dropzone-title">Drop file to verify</p>
+                <p class="dropzone-sub">Re-saving or compressing alters the SHA-256 hash</p>
+              </div>
+              <div id="verifyDropSelected" class="file-selected-row" style="display:none;">
+                <img id="verifyThumb" class="file-selected-thumb" src="" alt="Preview">
+                <div class="file-selected-meta">
+                  <div id="verifyFileName" class="file-selected-name">—</div>
+                  <div id="verifyFileInfo" class="file-selected-info">—</div>
+                </div>
+                <button type="button" id="verifyClearBtn" class="btn btn-secondary btn-sm">Clear</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="submit-row">
+            <button type="submit" id="verifyBtn" class="btn btn-primary">Verify SHA-256</button>
+          </div>
+
+          <div id="verifyError" class="alert" style="display:none;" role="alert">
+            <i data-lucide="alert-circle" style="width:15px;height:15px;flex-shrink:0;margin-top:1px;"></i>
+            <span id="verifyErrorText"></span>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">Comparison</h2>
+          <p class="panel-sub">Stored vs. computed SHA-256 digest</p>
+        </div>
+        <span class="panel-tag" id="verifyTag">Waiting</span>
+      </div>
+
+      <div class="panel-body" id="verifyResultMount">
+        <div class="empty-box" style="padding:48px 20px;">
+          <div class="scanner-empty-icon">
+            <i data-lucide="shield-check" style="width:18px;height:18px;"></i>
+          </div>
+          <h4>No verification run yet</h4>
+          <p>Submit a Record ID and image file to compare SHA-256 digests.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const { esc, copyText, icons, formatDate, resultBadge } = window.FDR;
+
+  const form = document.getElementById("verifyForm");
+  const recordIdInput = document.getElementById("recordIdInput");
+  const fileInput = document.getElementById("verifyFileInput");
+  const drop = document.getElementById("verifyDrop");
+  const dropEmpty = document.getElementById("verifyDropEmpty");
+  const dropSelected = document.getElementById("verifyDropSelected");
+  const thumb = document.getElementById("verifyThumb");
+  const fileName = document.getElementById("verifyFileName");
+  const fileInfo = document.getElementById("verifyFileInfo");
+  const clearBtn = document.getElementById("verifyClearBtn");
+  const verifyBtn = document.getElementById("verifyBtn");
+  const verifyError = document.getElementById("verifyError");
+  const verifyErrorText = document.getElementById("verifyErrorText");
+  const verifyTag = document.getElementById("verifyTag");
+  const mount = document.getElementById("verifyResultMount");
+  const protocolSteps = Array.from(document.querySelectorAll(".protocol-step"));
+
+  let selectedFile = null;
+  let previewUrl = null;
+  let stepTimer = null;
+
+  function showError(msg) {
+    if (!msg) {
+      verifyError.style.display = "none";
+      return;
+    }
+    verifyErrorText.textContent = msg;
+    verifyError.style.display = "flex";
+    icons();
+  }
+
+  function setProtocol(activeIdx, finalState) {
+    protocolSteps.forEach((el, idx) => {
+      el.classList.remove("active", "done", "fail");
+      if (finalState === "match") {
+        el.classList.add("done");
+      } else if (finalState === "mismatch") {
+        el.classList.add(idx === 3 ? "fail" : "done");
+      } else if (finalState === "error") {
+        if (idx <= activeIdx) el.classList.add("fail");
+      } else {
+        if (idx < activeIdx) el.classList.add("done");
+        else if (idx === activeIdx) el.classList.add("active");
+      }
+    });
+  }
+
+  function setFile(f) {
+    if (!f) return;
+    showError("");
+    selectedFile = f;
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = URL.createObjectURL(f);
+    drop.classList.add("has-file");
+    dropEmpty.style.display = "none";
+    dropSelected.style.display = "flex";
+    thumb.src = previewUrl;
+    fileName.textContent = f.name;
+    fileInfo.textContent = `${(f.size / 1024).toFixed(1)} KB`;
+  }
+
+  clearBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    selectedFile = null;
+    fileInput.value = "";
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+      previewUrl = null;
+    }
+    drop.classList.remove("has-file");
+    dropEmpty.style.display = "";
+    dropSelected.style.display = "none";
+  });
+
+  drop.addEventListener("click", (e) => {
+    if (e.target.closest("#verifyClearBtn")) return;
+    fileInput.click();
+  });
+  drop.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      fileInput.click();
+    }
+  });
+  fileInput.addEventListener("change", () => {
+    if (fileInput.files && fileInput.files[0]) setFile(fileInput.files[0]);
+  });
+
+  ["dragenter", "dragover"].forEach((evt) => {
+    drop.addEventListener(evt, (e) => {
+      e.preventDefault();
+      drop.classList.add("dragover");
+    });
+  });
+  ["dragleave", "drop"].forEach((evt) => {
+    drop.addEventListener(evt, (e) => {
+      e.preventDefault();
+      drop.classList.remove("dragover");
+    });
+  });
+  drop.addEventListener("drop", (e) => {
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+      setFile(e.dataTransfer.files[0]);
+    }
+  });
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const rid = recordIdInput.value.trim();
+    if (!rid) {
+      showError("Please enter a valid numeric Record ID.");
+      return;
+    }
+    if (!selectedFile) {
+      showError("Please upload an image file to verify.");
+      return;
+    }
+
+    showError("");
+    verifyBtn.disabled = true;
+    const origHtml = verifyBtn.innerHTML;
+    verifyBtn.innerHTML = '<span class="spinner"></span> Verifying...';
+    verifyTag.textContent = "Checking";
+
+    let step = 0;
+    setProtocol(0, null);
+    stepTimer = setInterval(() => {
+      if (step < 3) {
+        step += 1;
+        setProtocol(step, null);
+      }
+    }, 200);
+
+    const fd = new FormData();
+    fd.append("record_id", rid);
+    fd.append("image", selectedFile);
+
+    try {
+      const resp = await fetch("/api/verify", { method: "POST", body: fd });
+      const data = await resp.json();
+      clearInterval(stepTimer);
+
+      if (!resp.ok) {
+        setProtocol(step, "error");
+        verifyTag.textContent = "Error";
+        showError(data.error || "Verification failed.");
+        return;
+      }
+
+      const match = Boolean(data.match);
+      setProtocol(3, match ? "match" : "mismatch");
+      verifyTag.textContent = match ? "Verified" : "Mismatch";
+
+      const cls = match ? "match" : "mismatch";
+      const confPct = data.confidence != null ? `${Math.round(Number(data.confidence) * 100)}%` : "—";
+
+      mount.innerHTML = `
+        <div class="verify-banner ${cls}">
+          <i data-lucide="${match ? "check-circle-2" : "x-circle"}" style="width:22px;height:22px;flex-shrink:0;"></i>
+          <div>
+            <h3>${match ? "Exact SHA-256 match" : "SHA-256 mismatch"}</h3>
+            <p>${match
+              ? `Uploaded file matches Record #${esc(data.record_id)} bit-for-bit.`
+              : `This file does not match the original image stored for Record #${esc(data.record_id)}.`}</p>
+          </div>
+        </div>
+
+        <div class="hash-compare-grid">
+          <div class="hash-box ${cls}">
+            <div class="hash-box-head">
+              <span>Stored digest (Record #${esc(data.record_id)})</span>
+              <button type="button" id="copyStored" class="btn btn-ghost btn-sm" style="height:22px;padding:0 6px;">Copy</button>
+            </div>
+            <code>${esc(data.stored_hash)}</code>
+          </div>
+          <div class="hash-box ${cls}">
+            <div class="hash-box-head">
+              <span>Computed digest (Uploaded file)</span>
+              <button type="button" id="copyUploaded" class="btn btn-ghost btn-sm" style="height:22px;padding:0 6px;">Copy</button>
+            </div>
+            <code>${esc(data.uploaded_hash)}</code>
+          </div>
+        </div>
+
+        <div class="kv-grid">
+          <div class="kv-item"><div class="kv-label">Outcome</div><div class="kv-val">${resultBadge(data.result)}</div></div>
+          <div class="kv-item"><div class="kv-label">Confidence</div><div class="kv-val num">${esc(confPct)}</div></div>
+          <div class="kv-item"><div class="kv-label">Operator</div><div class="kv-val">${esc(data.operator || "—")}</div></div>
+          <div class="kv-item"><div class="kv-label">Recorded</div><div class="kv-val">${esc(formatDate(data.recorded_at))}</div></div>
+        </div>
+
+        <div class="result-links" style="justify-content:flex-end;">
+          ${data.report_url ? `<a href="${esc(data.report_url)}" class="btn btn-secondary btn-sm" target="_blank" rel="noopener">PDF report</a>` : ""}
+          <a href="/history" class="btn btn-primary btn-sm">Open history</a>
+        </div>
+      `;
+
+      document.getElementById("copyStored").addEventListener("click", () => copyText(data.stored_hash, "Stored SHA-256"));
+      document.getElementById("copyUploaded").addEventListener("click", () => copyText(data.uploaded_hash, "Uploaded SHA-256"));
+      icons();
+    } catch (err) {
+      clearInterval(stepTimer);
+      setProtocol(step, "error");
+      verifyTag.textContent = "Error";
+      showError("Unable to reach the Flask verification endpoint.");
+    } finally {
+      verifyBtn.disabled = false;
+      verifyBtn.innerHTML = origHtml;
+      icons();
+    }
+  });
+});
+</script>
+{% endblock %}

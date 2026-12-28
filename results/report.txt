@@ -1,0 +1,25 @@
+MODEL COMPARISON (5-fold cross-validation on training set)
+
+  Logistic Regression  accuracy 0.981 (+/- 0.015)   F1 0.963
+  SVM (RBF)            accuracy 0.994 (+/- 0.012)   F1 0.988
+  Random Forest        accuracy 0.994 (+/- 0.012)   F1 0.988
+
+Selected: SVM (RBF)
+
+TEST SET (40 photos never used in training)
+  accuracy  1.000
+  precision 1.000
+  recall    1.000
+  F1        1.000
+  confusion matrix [rows = true Neg, Pos; cols = predicted Neg, Pos]:
+      [30, 0]
+      [0, 10]
+
+WITH CONFIDENCE GATE (tau = 0.70)
+  Inconclusive rate: 2.5%
+  Accuracy on decided cases: 1.000
+
+WHAT THE MODEL LOOKS AT
+  (SVM-RBF has no simple weights; try Logistic Regression to explain)
+
+Time taken: 129.9 s

@@ -1,0 +1,553 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — Field Drug Reader{% endblock %}
+
+{% block content %}
+<header class="page-header" style="padding-top:26px;padding-bottom:14px;">
+  <div>
+    <h1 class="page-title" style="font-size:24px;">New screening</h1>
+  </div>
+</header>
+
+<div class="container">
+  <div class="workspace-grid">
+    <!-- Left: Capture -->
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">Capture image</h2>
+          <p class="panel-sub">JPEG, PNG, or WebP · max 10 MB</p>
+        </div>
+        <span class="panel-tag">≥ 1280 × 720</span>
+      </div>
+
+      <div class="panel-body">
+        <form id="screenForm" novalidate>
+          <input type="file" id="imageInput" accept="image/*" class="sr-only">
+
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Upload test strip image">
+            <div id="dropEmpty">
+              <div class="dropzone-icon">
+                <i data-lucide="upload" style="width:18px;height:18px;"></i>
+              </div>
+              <p class="dropzone-title">Drop an image here, or click to browse</p>
+              <p class="dropzone-sub">Keep all four corner markers and six color patches visible</p>
+            </div>
+            <div id="dropSelected" class="file-selected-row" style="display:none;">
+              <img id="dropThumb" class="file-selected-thumb" src="" alt="Selected preview">
+              <div class="file-selected-meta">
+                <div id="dropFileName" class="file-selected-name">—</div>
+                <div id="dropFileInfo" class="file-selected-info">—</div>
+              </div>
+              <button type="button" id="clearFileBtn" class="btn btn-secondary btn-sm">Clear</button>
+            </div>
+          </div>
+
+          <div class="capture-actions">
+            <button type="button" id="browseBtn" class="btn btn-secondary">
+              <i data-lucide="folder"></i>
+              Browse file
+            </button>
+            <button type="button" id="openCameraBtn" class="btn btn-secondary">
+              <i data-lucide="camera"></i>
+              Live camera
+            </button>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="operatorInput">
+              <span>Operator ID</span>
+              <span style="color:var(--fail);font-weight:600;">Required</span>
+            </label>
+            <input type="text" id="operatorInput" class="input" placeholder="Enter analyst name or ID" maxlength="80" required>
+          </div>
+
+          <div class="submit-row">
+            <button type="submit" id="analyzeBtn" class="btn btn-primary" {{ 'disabled' if not model_ready }}>
+              Run screening
+            </button>
+          </div>
+
+          <div id="formError" class="alert" style="display:none;" role="alert">
+            <i data-lucide="alert-circle" style="width:15px;height:15px;flex-shrink:0;margin-top:1px;"></i>
+            <span id="formErrorText"></span>
+          </div>
+        </form>
+
+        <div class="calib-guide">
+          <div class="calib-guide-title">
+            Reference card layout
+            <span>DICT_4X4_50</span>
+          </div>
+          <div class="calib-guide-grid">
+            <div class="card-diagram" aria-label="140 by 90 millimeter reference card layout">
+              <span class="aruco-dot aruco-tl" title="ArUco ID 0"></span>
+              <span class="aruco-dot aruco-tr" title="ArUco ID 1"></span>
+              <span class="aruco-dot aruco-bl" title="ArUco ID 2"></span>
+              <span class="aruco-dot aruco-br" title="ArUco ID 3"></span>
+              <div class="diagram-strip-slot">STRIP</div>
+              <div class="diagram-patches" aria-hidden="true">
+                <span class="diagram-patch" style="background:#f5f5f5;"></span>
+                <span class="diagram-patch" style="background:#8c8c8c;"></span>
+                <span class="diagram-patch" style="background:#1f1f1f;"></span>
+                <span class="diagram-patch" style="background:#c83232;"></span>
+                <span class="diagram-patch" style="background:#289650;"></span>
+                <span class="diagram-patch" style="background:#2850be;"></span>
+              </div>
+            </div>
+            <ul class="calib-tips">
+              <li><i data-lucide="maximize-2"></i><span>Frame all 4 corner markers inside the shot without cropping.</span></li>
+              <li><i data-lucide="sun"></i><span>Use even daylight to keep specular glare under 5%.</span></li>
+              <li><i data-lucide="focus"></i><span>Hold the camera parallel to the card for sharp color patches.</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right: Inspection & Result -->
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">Analysis</h2>
+          <p class="panel-sub" id="scannerHudText">Awaiting specimen image</p>
+        </div>
+        <span class="panel-tag" id="scannerStateTag">Standby</span>
+      </div>
+
+      <div class="panel-body">
+        <div id="scannerViewport" class="scanner-viewport">
+          <div class="scan-beam" aria-hidden="true"></div>
+          <div class="scanner-empty">
+            <div class="scanner-empty-icon">
+              <i data-lucide="scan-line" style="width:18px;height:18px;"></i>
+            </div>
+            <h4>No image selected</h4>
+            <p>Select or capture a reference-card photograph to inspect calibration and classification results.</p>
+          </div>
+          <img id="scannerImage" class="scanner-image" src="" alt="Specimen preview">
+        </div>
+
+        <div class="scan-progress" id="scanProgress">
+          <div class="scan-progress-bar"></div>
+        </div>
+
+        <div class="calib-patch-bar">
+          <span class="calib-patch-label">Color calibration</span>
+          <div class="calib-patch-dots" id="calibPatchNodes"></div>
+        </div>
+
+        <div class="stage-track" id="stageTrack" aria-label="Analysis stages">
+          <div class="stage-item" data-stage="0">
+            <div class="stage-num">1</div>
+            <div class="stage-name">SHA-256</div>
+          </div>
+          <div class="stage-item" data-stage="1">
+            <div class="stage-num">2</div>
+            <div class="stage-name">Card</div>
+          </div>
+          <div class="stage-item" data-stage="2">
+            <div class="stage-num">3</div>
+            <div class="stage-name">Patches</div>
+          </div>
+          <div class="stage-item" data-stage="3">
+            <div class="stage-num">4</div>
+            <div class="stage-name">Quality</div>
+          </div>
+          <div class="stage-item" data-stage="4">
+            <div class="stage-num">5</div>
+            <div class="stage-name">Classify</div>
+          </div>
+        </div>
+
+        <div id="resultMount"></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- Live Camera Modal -->
+<div id="cameraModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="camTitle">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="camTitle">Live camera</h3>
+      <button type="button" id="closeCameraBtn" class="drawer-close" aria-label="Close camera">
+        <i data-lucide="x" style="width:15px;height:15px;"></i>
+      </button>
+    </div>
+    <div class="cam-stage">
+      <video id="cameraVideo" autoplay playsinline muted></video>
+      <div class="cam-guide-frame" aria-hidden="true"></div>
+      <div class="cam-guide-label">Align 140 × 90 mm card inside frame</div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" id="cancelCameraBtn" class="btn btn-secondary">Cancel</button>
+      <button type="button" id="snapBtn" class="btn btn-primary">Capture</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const { esc, toast, copyText, icons, renderQualityChecks, renderConfidenceGauge, CARD_PATCHES } = window.FDR;
+
+  const patchNodesEl = document.getElementById("calibPatchNodes");
+  if (patchNodesEl) {
+    patchNodesEl.innerHTML = CARD_PATCHES.map((p, i) => `
+      <span class="calib-node" data-patch-idx="${i}">
+        <span class="swatch" style="background:${p.hex};"></span>${esc(p.label.slice(0, 3).toUpperCase())}
+      </span>
+    `).join("");
+  }
+
+  const form = document.getElementById("screenForm");
+  const fileInput = document.getElementById("imageInput");
+  const dropzone = document.getElementById("dropzone");
+  const dropEmpty = document.getElementById("dropEmpty");
+  const dropSelected = document.getElementById("dropSelected");
+  const dropThumb = document.getElementById("dropThumb");
+  const dropFileName = document.getElementById("dropFileName");
+  const dropFileInfo = document.getElementById("dropFileInfo");
+  const browseBtn = document.getElementById("browseBtn");
+  const clearFileBtn = document.getElementById("clearFileBtn");
+  const operatorInput = document.getElementById("operatorInput");
+  const analyzeBtn = document.getElementById("analyzeBtn");
+  const formError = document.getElementById("formError");
+  const formErrorText = document.getElementById("formErrorText");
+
+  const viewport = document.getElementById("scannerViewport");
+  const scannerImage = document.getElementById("scannerImage");
+  const scannerHudText = document.getElementById("scannerHudText");
+  const scannerStateTag = document.getElementById("scannerStateTag");
+  const scanProgress = document.getElementById("scanProgress");
+  const stageItems = Array.from(document.querySelectorAll(".stage-item"));
+  const resultMount = document.getElementById("resultMount");
+
+  let selectedFile = null;
+  let previewUrl = null;
+  let stageTimer = null;
+  let patchTimer = null;
+  let cameraStream = null;
+
+  function showError(msg) {
+    if (!msg) {
+      formError.style.display = "none";
+      return;
+    }
+    formErrorText.textContent = msg;
+    formError.style.display = "flex";
+    icons();
+  }
+
+  function resetStages() {
+    clearInterval(stageTimer);
+    clearInterval(patchTimer);
+    stageItems.forEach((el) => el.classList.remove("active", "done", "error"));
+    document.querySelectorAll(".calib-node").forEach((n) => n.classList.remove("active", "done"));
+    scanProgress.classList.remove("active");
+  }
+
+  function setStageVisual(activeIdx, completeAll, isError) {
+    stageItems.forEach((el, idx) => {
+      el.classList.remove("active", "done", "error");
+      if (completeAll) {
+        el.classList.add(isError ? "error" : "done");
+      } else if (idx < activeIdx) {
+        el.classList.add("done");
+      } else if (idx === activeIdx) {
+        el.classList.add("active");
+      }
+    });
+  }
+
+  function setFile(file) {
+    if (!file) return;
+    if (!file.type || !file.type.startsWith("image/")) {
+      showError("Please select a valid image file (JPEG, PNG, or WebP).");
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      showError("File exceeds the 10 MB upload limit.");
+      return;
+    }
+    showError("");
+    selectedFile = file;
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = URL.createObjectURL(file);
+
+    dropzone.classList.add("has-file");
+    dropEmpty.style.display = "none";
+    dropSelected.style.display = "flex";
+    dropThumb.src = previewUrl;
+    dropFileName.textContent = file.name || "captured-strip.jpg";
+    dropFileInfo.textContent = `${(file.size / 1024).toFixed(1)} KB`;
+
+    scannerImage.src = previewUrl;
+    viewport.classList.add("has-image");
+    viewport.classList.remove("scanning");
+    scannerHudText.textContent = "Ready to analyze";
+    scannerStateTag.textContent = "Ready";
+    resetStages();
+    resultMount.innerHTML = "";
+  }
+
+  function clearFile() {
+    selectedFile = null;
+    fileInput.value = "";
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+      previewUrl = null;
+    }
+    dropzone.classList.remove("has-file");
+    dropEmpty.style.display = "";
+    dropSelected.style.display = "none";
+    viewport.classList.remove("has-image", "scanning");
+    scannerImage.removeAttribute("src");
+    scannerHudText.textContent = "Awaiting specimen image";
+    scannerStateTag.textContent = "Standby";
+    resetStages();
+    resultMount.innerHTML = "";
+    showError("");
+  }
+
+  browseBtn.addEventListener("click", () => fileInput.click());
+  dropzone.addEventListener("click", (e) => {
+    if (e.target.closest("#clearFileBtn")) return;
+    fileInput.click();
+  });
+  dropzone.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      fileInput.click();
+    }
+  });
+  clearFileBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    clearFile();
+  });
+  fileInput.addEventListener("change", () => {
+    if (fileInput.files && fileInput.files[0]) setFile(fileInput.files[0]);
+  });
+
+  ["dragenter", "dragover"].forEach((evt) => {
+    dropzone.addEventListener(evt, (e) => {
+      e.preventDefault();
+      dropzone.classList.add("dragover");
+    });
+  });
+  ["dragleave", "drop"].forEach((evt) => {
+    dropzone.addEventListener(evt, (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+    });
+  });
+  dropzone.addEventListener("drop", (e) => {
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+      setFile(e.dataTransfer.files[0]);
+    }
+  });
+
+  /* Live Camera Modal */
+  const cameraModal = document.getElementById("cameraModal");
+  const cameraVideo = document.getElementById("cameraVideo");
+  const openCameraBtn = document.getElementById("openCameraBtn");
+  const closeCameraBtn = document.getElementById("closeCameraBtn");
+  const cancelCameraBtn = document.getElementById("cancelCameraBtn");
+  const snapBtn = document.getElementById("snapBtn");
+
+  function stopCamera() {
+    if (cameraStream) {
+      cameraStream.getTracks().forEach((t) => t.stop());
+      cameraStream = null;
+    }
+    cameraModal.classList.remove("open");
+  }
+
+  openCameraBtn.addEventListener("click", async () => {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showError("Live camera is unavailable here. Please upload an image file.");
+      return;
+    }
+    try {
+      cameraStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      });
+      cameraVideo.srcObject = cameraStream;
+      cameraModal.classList.add("open");
+      icons();
+    } catch (err) {
+      showError("Camera access was denied or no camera was detected.");
+    }
+  });
+
+  closeCameraBtn.addEventListener("click", stopCamera);
+  cancelCameraBtn.addEventListener("click", stopCamera);
+
+  snapBtn.addEventListener("click", () => {
+    if (!cameraVideo.videoWidth) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = cameraVideo.videoWidth;
+    canvas.height = cameraVideo.videoHeight;
+    canvas.getContext("2d").drawImage(cameraVideo, 0, 0);
+    canvas.toBlob((blob) => {
+      if (blob) {
+        setFile(new File([blob], `camera-scan-${Date.now()}.jpg`, { type: "image/jpeg" }));
+        toast("Photo captured");
+      }
+      stopCamera();
+    }, "image/jpeg", 0.94);
+  });
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!selectedFile) {
+      showError("Please upload or capture an image first.");
+      return;
+    }
+
+    const operator = operatorInput.value.trim();
+    if (!operator) {
+      showError("Operator ID is required before running screening.");
+      operatorInput.focus();
+      return;
+    }
+
+    showError("");
+    resultMount.innerHTML = "";
+    analyzeBtn.disabled = true;
+    const origBtnHtml = analyzeBtn.innerHTML;
+    analyzeBtn.innerHTML = '<span class="spinner"></span> Analyzing...';
+
+    viewport.classList.add("scanning");
+    scanProgress.classList.add("active");
+    scannerStateTag.textContent = "Analyzing";
+
+    resetStages();
+    scanProgress.classList.add("active");
+    let visualStage = 0;
+    const labels = [
+      "Computing SHA-256 digest...",
+      "Detecting reference card...",
+      "Calibrating 6 color patches...",
+      "Checking image quality...",
+      "Running SVM classification...",
+    ];
+    setStageVisual(0, false, false);
+    scannerHudText.textContent = labels[0];
+
+    stageTimer = setInterval(() => {
+      if (visualStage < 4) {
+        visualStage += 1;
+        setStageVisual(visualStage, false, false);
+        scannerHudText.textContent = labels[visualStage];
+      }
+    }, 300);
+
+    let patchIdx = 0;
+    const patchNodes = Array.from(document.querySelectorAll(".calib-node"));
+    patchTimer = setInterval(() => {
+      patchNodes.forEach((n, i) => n.classList.toggle("active", i === patchIdx % patchNodes.length));
+      patchIdx += 1;
+    }, 200);
+
+    const fd = new FormData();
+    fd.append("image", selectedFile);
+    fd.append("operator", operator);
+
+    try {
+      const resp = await fetch("/api/test", { method: "POST", body: fd });
+      const data = await resp.json();
+
+      clearInterval(stageTimer);
+      clearInterval(patchTimer);
+      viewport.classList.remove("scanning");
+      scanProgress.classList.remove("active");
+
+      if (!resp.ok) {
+        setStageVisual(visualStage, true, true);
+        scannerStateTag.textContent = "Error";
+        scannerHudText.textContent = "Could not complete analysis";
+        showError(data.error || "Screening request failed.");
+        return;
+      }
+
+      setStageVisual(4, true, false);
+      patchNodes.forEach((n) => {
+        n.classList.remove("active");
+        n.classList.add("done");
+      });
+      scannerStateTag.textContent = "Done";
+      scannerHudText.textContent = `Record #${data.id} saved`;
+
+      if (data.preview) scannerImage.src = data.preview;
+      renderResult(data);
+    } catch (err) {
+      clearInterval(stageTimer);
+      clearInterval(patchTimer);
+      viewport.classList.remove("scanning");
+      scanProgress.classList.remove("active");
+      setStageVisual(visualStage, true, true);
+      scannerStateTag.textContent = "Error";
+      scannerHudText.textContent = "Network error";
+      showError("Unable to reach the Flask server. Check that it is running.");
+    } finally {
+      analyzeBtn.disabled = false;
+      analyzeBtn.innerHTML = origBtnHtml;
+      icons();
+    }
+  });
+
+  function renderResult(d) {
+    const r = String(d.result || "inconclusive").toLowerCase();
+    const label = r.charAt(0).toUpperCase() + r.slice(1);
+    const pPos = d.p_positive != null ? `${(Number(d.p_positive) * 100).toFixed(1)}%` : "—";
+    const tau = d.tau != null ? Number(d.tau).toFixed(2) : "0.70";
+    const probsHtml = Array.isArray(d.problems) && d.problems.length
+      ? `<div class="problems-box">
+           <strong>Notes</strong>
+           <ul>${d.problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>
+         </div>`
+      : "";
+
+    resultMount.innerHTML = `
+      <div class="result-card">
+        <div class="result-verdict-bar">
+          <div>
+            <div class="verdict-eyebrow">Result · Record #${esc(d.id)}</div>
+            <div class="verdict-label ${esc(r)}">${esc(label)}</div>
+            <div class="verdict-meta">
+              ${esc(d.model_name || "SVM (RBF)")} · P(+) <span class="mono">${esc(pPos)}</span> · τ = <span class="mono">${esc(tau)}</span>
+            </div>
+          </div>
+          <div id="resultGauge"></div>
+        </div>
+
+        <div class="qc-section">
+          <div class="qc-title">Quality checks</div>
+          ${renderQualityChecks(d.quality_checks)}
+          ${probsHtml}
+        </div>
+
+        <div class="audit-footer">
+          <div class="hash-pill" title="${esc(d.sha256)}">
+            <code>${esc(d.sha256)}</code>
+            <button type="button" id="copyResultHash" class="btn btn-ghost btn-sm" style="height:22px;padding:0 6px;">Copy</button>
+          </div>
+          <div class="result-links">
+            ${d.report_url ? `<a href="${esc(d.report_url)}" class="btn btn-secondary btn-sm" target="_blank" rel="noopener">PDF report</a>` : ""}
+            <a href="/verify?id=${encodeURIComponent(d.id)}" class="btn btn-primary btn-sm">Verify hash</a>
+          </div>
+        </div>
+      </div>
+    `;
+
+    renderConfidenceGauge(document.getElementById("resultGauge"), d.confidence, r);
+    const copyBtn = document.getElementById("copyResultHash");
+    if (copyBtn) copyBtn.addEventListener("click", () => copyText(d.sha256, "SHA-256"));
+    icons();
+  }
+});
+</script>
+{% endblock %}
