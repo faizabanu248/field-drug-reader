@@ -41,6 +41,15 @@
             Offline
           {% endif %}
         </span>
+        {% if current_operator %}
+        <span class="nav-status" title="Signed-in operator: {{ current_operator_name or current_operator }}" style="font-weight:600;color:var(--ink,#0f172a);">
+          <i data-lucide="user-check" style="width:13px;height:13px;"></i>
+          {{ current_operator }}
+        </span>
+        <form method="post" action="{{ url_for('logout_action') }}" style="display:inline;margin:0;">
+          <button type="submit" class="btn btn-secondary btn-sm" style="padding:5px 10px;font-size:12px;">Sign out</button>
+        </form>
+        {% endif %}
       </nav>
     </div>
   </header>

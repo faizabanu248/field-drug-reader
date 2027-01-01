@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in — Field Drug Reader</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <style>
+    .auth-shell {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 32px 16px;
+    }
+    .auth-card {
+      width: 100%;
+      max-width: 420px;
+      background: #ffffff;
+      border: 1px solid var(--border, #e2e8f0);
+      border-radius: 16px;
+      box-shadow: 0 18px 45px rgba(15, 23, 42, 0.08);
+      padding: 30px 28px 26px;
+    }
+    .auth-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .auth-title {
+      margin: 0 0 4px;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--ink, #0f172a);
+    }
+    .auth-sub {
+      margin: 0 0 20px;
+      font-size: 13.5px;
+      color: var(--muted, #64748b);
+    }
+    .auth-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      background: var(--surface-2, #f1f5f9);
+      padding: 4px;
+      border-radius: 10px;
+      margin-bottom: 18px;
+    }
+    .auth-tab {
+      text-align: center;
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 7px 10px;
+      border-radius: 7px;
+      color: var(--muted, #64748b);
+      transition: background 0.15s, color 0.15s;
+    }
+    .auth-tab.active {
+      background: #ffffff;
+      color: var(--ink, #0f172a);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    }
+    .auth-hint {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border, #e2e8f0);
+      font-size: 12px;
+      color: var(--muted, #64748b);
+      text-align: center;
+      line-height: 1.5;
+    }
+    .auth-hint code {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 11.5px;
+      background: #f1f5f9;
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: #334155;
+    }
+  </style>
+</head>
+<body>
+  <main class="auth-shell">
+    <section class="auth-card" aria-label="Operator authentication">
+      <div class="auth-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <i data-lucide="scan-line" style="width:15px;height:15px;"></i>
+        </span>
+        <span class="brand-name">Field Drug Reader</span>
+      </div>
+
+      <h1 class="auth-title">{{ 'Create operator account' if mode == 'register' else 'Operator sign in' }}</h1>
+      <p class="auth-sub">
+        {{ 'Register an analyst ID to link every screening to your account.' if mode == 'register' else 'Sign in so every test record is tied to an authenticated operator.' }}
+      </p>
+
+      <nav class="auth-tabs" aria-label="Authentication mode">
+        <a href="{{ url_for('login_page') }}" class="auth-tab {{ 'active' if mode != 'register' }}">Sign in</a>
+        <a href="{{ url_for('register_page') }}" class="auth-tab {{ 'active' if mode == 'register' }}">Create account</a>
+      </nav>
+
+      {% if error %}
+      <div class="alert" role="alert" style="margin-bottom:14px;">
+        <i data-lucide="alert-circle" style="width:15px;height:15px;flex-shrink:0;margin-top:1px;"></i>
+        <span>{{ error }}</span>
+      </div>
+      {% endif %}
+
+      <form method="post" action="{{ url_for('register_page') if mode == 'register' else url_for('login_page') }}">
+        <input type="hidden" name="next" value="{{ next_url or '' }}">
+
+        <div class="field" style="margin-top:0;">
+          <label class="field-label" for="username"><span>Operator ID / Username</span></label>
+          <input type="text" id="username" name="username" class="input" placeholder="e.g. faiza" value="{{ username or '' }}" autocomplete="username" maxlength="40" required autofocus>
+        </div>
+
+        {% if mode == 'register' %}
+        <div class="field">
+          <label class="field-label" for="full_name"><span>Full Name</span><span style="color:var(--muted);font-weight:500;">Optional</span></label>
+          <input type="text" id="full_name" name="full_name" class="input" placeholder="e.g. Faiza Banu" value="{{ full_name or '' }}" maxlength="80">
+        </div>
+        {% endif %}
+
+        <div class="field">
+          <label class="field-label" for="password"><span>Password</span></label>
+          <input type="password" id="password" name="password" class="input" placeholder="Enter password" autocomplete="{{ 'new-password' if mode == 'register' else 'current-password' }}" minlength="4" required>
+        </div>
+
+        <div class="submit-row" style="margin-top:18px;">
+          <button type="submit" class="btn btn-primary" style="width:100%;">
+            {{ 'Create account & sign in' if mode == 'register' else 'Sign in' }}
+          </button>
+        </div>
+      </form>
+
+      <div class="auth-hint">
+        Passwords are salted &amp; hashed via <code>werkzeug.security</code>.<br>
+        Demo accounts: <code>faiza</code> / <code>demo1234</code> &nbsp;·&nbsp; <code>bhoomika</code> / <code>demo1234</code>
+      </div>
+    </section>
+  </main>
+
+  <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js" defer></script>
+  <script>
+    window.addEventListener("DOMContentLoaded", function () {
+      if (window.lucide) window.lucide.createIcons();
+    });
+  </script>
+</body>
+</html>

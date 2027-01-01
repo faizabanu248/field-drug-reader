@@ -102,6 +102,9 @@
       </select>
       <input type="date" id="filterFrom" class="input" aria-label="From date">
       <input type="date" id="filterTo" class="input" aria-label="To date">
+      {% if current_operator %}
+      <button type="button" id="myScreeningsBtn" class="btn btn-secondary btn-sm" style="height:36px;" data-operator="{{ current_operator }}">My screenings</button>
+      {% endif %}
       <button type="button" id="resetFiltersBtn" class="btn btn-secondary btn-sm" style="height:36px;">Reset</button>
     </div>
 
@@ -345,6 +348,14 @@ document.addEventListener("DOMContentLoaded", () => {
   [filterResult, filterFrom, filterTo].forEach((el) => {
     el.addEventListener("change", () => { offset = 0; loadRecords(); });
   });
+  const myScreeningsBtn = document.getElementById("myScreeningsBtn");
+  if (myScreeningsBtn) {
+    myScreeningsBtn.addEventListener("click", () => {
+      filterQ.value = myScreeningsBtn.dataset.operator || "";
+      offset = 0;
+      loadRecords();
+    });
+  }
   resetBtn.addEventListener("click", () => {
     filterQ.value = "";
     filterResult.value = "";

@@ -23,6 +23,7 @@
       <div class="panel-body">
         <form id="screenForm" novalidate>
           <input type="file" id="imageInput" accept="image/*" class="sr-only">
+          <input type="file" id="cameraInput" accept="image/*" capture="environment" class="sr-only">
 
           <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Upload test strip image">
             <div id="dropEmpty">
@@ -47,6 +48,10 @@
               <i data-lucide="folder"></i>
               Browse file
             </button>
+            <button type="button" id="takePhotoBtn" class="btn btn-secondary">
+              <i data-lucide="smartphone"></i>
+              Take photo
+            </button>
             <button type="button" id="openCameraBtn" class="btn btn-secondary">
               <i data-lucide="camera"></i>
               Live camera
@@ -56,9 +61,9 @@
           <div class="field">
             <label class="field-label" for="operatorInput">
               <span>Operator ID</span>
-              <span style="color:var(--fail);font-weight:600;">Required</span>
+              <span style="color:var(--pass,#15803d);font-weight:600;">Authenticated</span>
             </label>
-            <input type="text" id="operatorInput" class="input" placeholder="Enter analyst name or ID" maxlength="80" required>
+            <input type="text" id="operatorInput" class="input" value="{{ current_operator or '' }}" readonly aria-readonly="true" style="background:var(--surface-2,#f1f5f9);color:var(--ink,#0f172a);font-weight:600;cursor:not-allowed;">
           </div>
 
           <div class="submit-row">
@@ -176,8 +181,13 @@
     </div>
     <div class="cam-stage">
       <video id="cameraVideo" autoplay playsinline muted></video>
-      <div class="cam-guide-frame" aria-hidden="true"></div>
-      <div class="cam-guide-label">Align 140 × 90 mm card inside frame</div>
+      <div class="cam-guide-frame" aria-hidden="true">
+        <span class="cam-corner cam-corner-tl"></span>
+        <span class="cam-corner cam-corner-tr"></span>
+        <span class="cam-corner cam-corner-bl"></span>
+        <span class="cam-corner cam-corner-br"></span>
+      </div>
+      <div class="cam-guide-label">Align 4 ArUco markers inside corners (140 × 90 mm)</div>
     </div>
     <div class="modal-foot">
       <button type="button" id="cancelCameraBtn" class="btn btn-secondary">Cancel</button>
@@ -330,6 +340,18 @@ document.addEventListener("DOMContentLoaded", () => {
     if (fileInput.files && fileInput.files[0]) setFile(fileInput.files[0]);
   });
 
+  const cameraInput = document.getElementById("cameraInput");
+  const takePhotoBtn = document.getElementById("takePhotoBtn");
+  if (takePhotoBtn && cameraInput) {
+    takePhotoBtn.addEventListener("click", () => cameraInput.click());
+    cameraInput.addEventListener("change", () => {
+      if (cameraInput.files && cameraInput.files[0]) {
+        setFile(cameraInput.files[0]);
+        cameraInput.value = "";
+      }
+    });
+  }
+
   ["dragenter", "dragover"].forEach((evt) => {
     dropzone.addEventListener(evt, (e) => {
       e.preventDefault();
@@ -366,7 +388,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   openCameraBtn.addEventListener("click", async () => {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      showError("Live camera is unavailable here. Please upload an image file.");
+      showError("Live camera requires localhost or HTTPS. Tap Take photo or Browse file instead.");
       return;
     }
     try {

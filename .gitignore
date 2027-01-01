@@ -16,6 +16,7 @@ debug_*
 # Environment & secrets
 .env
 .env.*
+data/.secret_key
 
 # OS / Editor files
 .DS_Store

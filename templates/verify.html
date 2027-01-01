@@ -115,10 +115,64 @@
       </div>
     </section>
   </div>
+
+  <section class="panel" style="margin-top:18px;">
+    <div class="panel-head">
+      <div>
+        <h2 class="panel-title">Audit Chain Integrity</h2>
+        <p class="panel-sub">Verify the SHA-256 hash chain linking every screening record sequentially in SQLite</p>
+      </div>
+      <button type="button" id="checkChainBtn" class="btn btn-secondary btn-sm">
+        <i data-lucide="link"></i> Check chain integrity
+      </button>
+    </div>
+    <div class="panel-body" id="chainStatusMount">
+      <p style="margin:0;font-size:13px;color:var(--text-muted);">
+        Click <strong>Check chain integrity</strong> to recompute every record link (<code>prev_hash → record_hash</code>) from Record #1 to the latest entry.
+      </p>
+    </div>
+  </section>
 </div>
 {% endblock %}
 
 {% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const btn = document.getElementById("checkChainBtn");
+  const mount = document.getElementById("chainStatusMount");
+  if (!btn || !mount) return;
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    btn.textContent = "Checking...";
+    try {
+      const res = await fetch("/api/chain/verify");
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Chain check failed");
+      if (data.valid) {
+        mount.innerHTML = `
+          <div style="display:flex;align-items:center;gap:10px;color:var(--pass,#15803d);font-weight:600;margin-bottom:6px;">
+            <span>Audit chain intact — ${data.total} of ${data.total} records verified.</span>
+          </div>
+          <div style="font-size:12px;color:var(--text-muted);word-break:break-all;">
+            Latest chain head: <code>${data.head_hash}</code>
+          </div>`;
+      } else {
+        mount.innerHTML = `
+          <div style="color:var(--fail,#b91c1c);font-weight:600;margin-bottom:4px;">
+            Chain broken at Record #${data.broken_at} (${data.reason}).
+          </div>
+          <div style="font-size:12px;color:var(--text-muted);">Total records scanned: ${data.total}</div>`;
+      }
+    } catch (err) {
+      mount.innerHTML = `<div style="color:var(--fail,#b91c1c);font-size:13px;">${err.message}</div>`;
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = '<i data-lucide="link"></i> Check chain integrity';
+      if (window.lucide) window.lucide.createIcons();
+    }
+  });
+});
+</script>
 <script>
 document.addEventListener("DOMContentLoaded", () => {
   const { esc, copyText, icons, formatDate, resultBadge } = window.FDR;

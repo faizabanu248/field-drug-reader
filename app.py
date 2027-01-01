@@ -29,9 +29,11 @@ import io
 import json
 import os
 import re
+import secrets
 import sqlite3
 import textwrap
 from datetime import datetime, timezone
+from functools import wraps
 
 import cv2
 import matplotlib
@@ -47,11 +49,15 @@ from flask import (
     abort,
     g,
     jsonify,
+    redirect,
     render_template,
     request,
     send_file,
+    session,
+    url_for,
 )
 from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from calibrate import BLUR_MIN, FIT_ERROR_MAX, GLARE_MAX, MIN_HEIGHT, MIN_WIDTH
 from pipeline import analyze, load_bundle
@@ -66,7 +72,26 @@ ALLOWED_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 ALLOWED_RESULTS = {"Positive", "Negative", "Inconclusive"}
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
+SECRET_KEY_PATH = os.path.join(DATA_DIR, ".secret_key")
+
+
+def _load_secret_key() -> str:
+    env_key = os.environ.get("SECRET_KEY")
+    if env_key:
+        return env_key
+    if os.path.isfile(SECRET_KEY_PATH):
+        with open(SECRET_KEY_PATH, "r", encoding="utf-8") as fh:
+            key = fh.read().strip()
+            if key:
+                return key
+    key = secrets.token_hex(32)
+    with open(SECRET_KEY_PATH, "w", encoding="utf-8") as fh:
+        fh.write(key)
+    return key
+
+
 app = Flask(__name__)
+app.secret_key = _load_secret_key()
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024  # 10 MB upload limit
 BUNDLE = load_bundle()
 
@@ -82,14 +107,30 @@ CREATE TABLE IF NOT EXISTS records (
     image_path    TEXT NOT NULL,
     notes         TEXT                -- reasons for Inconclusive, if any
 );
+CREATE TABLE IF NOT EXISTS users (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT NOT NULL,
+    full_name     TEXT,
+    created_at    TEXT NOT NULL
+);
 """
+
+GENESIS_HASH = "0" * 64
 
 EXTRA_COLUMNS = [
     ("p_positive", "REAL"),
     ("model_name", "TEXT"),
     ("checks_json", "TEXT"),
     ("features_json", "TEXT"),
+    ("prev_hash", "TEXT"),
+    ("record_hash", "TEXT"),
 ]
+
+
+def compute_record_hash(prev_hash: str, rid: int, ts: str, operator: str, result: str, img_sha256: str) -> str:
+    payload = f"{prev_hash}|{rid}|{ts}|{operator or ''}|{result}|{img_sha256}".encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
@@ -101,6 +142,25 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_records_result ON records(result)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_records_sha256 ON records(sha256)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_records_timestamp ON records(timestamp)")
+    missing = conn.execute("SELECT COUNT(*) FROM records WHERE record_hash IS NULL OR record_hash = ''").fetchone()[0]
+    if missing > 0:
+        rows = conn.execute("SELECT id, timestamp, operator, result, sha256 FROM records ORDER BY id ASC").fetchall()
+        prev = GENESIS_HASH
+        for r in rows:
+            rhash = compute_record_hash(prev, r[0], r[1], r[2] or "", r[3], r[4])
+            conn.execute("UPDATE records SET prev_hash=?, record_hash=? WHERE id=?", (prev, rhash, r[0]))
+            prev = rhash
+    user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    if user_count == 0:
+        now_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        for uname, fname, pwd in [
+            ("faiza", "Faiza Banu", "demo1234"),
+            ("bhoomika", "Bhoomika S", "demo1234"),
+        ]:
+            conn.execute(
+                "INSERT OR IGNORE INTO users (username, password_hash, full_name, created_at) VALUES (?, ?, ?, ?)",
+                (uname, generate_password_hash(pwd), fname, now_utc),
+            )
     conn.commit()
 
 
@@ -443,24 +503,115 @@ def handle_too_large(_err):
     return render_template("index.html", **model_context()), 413
 
 
+# ---------------- Auth Helpers & Routes -------------------------------------
+@app.context_processor
+def inject_auth():
+    return {
+        "current_operator": session.get("operator"),
+        "current_operator_name": session.get("operator_name"),
+    }
+
+
+def login_required(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if not session.get("operator"):
+            if request.path.startswith("/api/"):
+                return jsonify(error="Authentication required. Please sign in first."), 401
+            return redirect(url_for("login_page", next=request.path))
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def _safe_next_url(target: str) -> str:
+    if target and target.startswith("/") and not target.startswith("//"):
+        return target
+    return url_for("index")
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login_page():
+    if request.method == "GET":
+        if session.get("operator"):
+            return redirect(url_for("index"))
+        return render_template("login.html", mode="login", next_url=request.args.get("next", ""))
+
+    username = (request.form.get("username") or "").strip()[:40]
+    password = request.form.get("password") or ""
+    next_url = request.form.get("next", "")
+    if not username or not password:
+        return render_template("login.html", mode="login", error="Enter both username and password.", username=username, next_url=next_url), 400
+
+    row = db().execute("SELECT username, password_hash, full_name FROM users WHERE username=?", (username,)).fetchone()
+    if row is None or not check_password_hash(row["password_hash"], password):
+        return render_template("login.html", mode="login", error="Invalid username or password.", username=username, next_url=next_url), 401
+
+    session["operator"] = row["username"]
+    session["operator_name"] = row["full_name"] or row["username"]
+    return redirect(_safe_next_url(next_url))
+
+
+@app.route("/register", methods=["GET", "POST"])
+def register_page():
+    if request.method == "GET":
+        if session.get("operator"):
+            return redirect(url_for("index"))
+        return render_template("login.html", mode="register", next_url=request.args.get("next", ""))
+
+    username = (request.form.get("username") or "").strip()[:40]
+    full_name = (request.form.get("full_name") or "").strip()[:80]
+    password = request.form.get("password") or ""
+    next_url = request.form.get("next", "")
+
+    if not username or len(username) < 2:
+        return render_template("login.html", mode="register", error="Username must be at least 2 characters.", username=username, full_name=full_name, next_url=next_url), 400
+    if len(password) < 4:
+        return render_template("login.html", mode="register", error="Password must be at least 4 characters.", username=username, full_name=full_name, next_url=next_url), 400
+
+    conn = db()
+    exists = conn.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone()
+    if exists:
+        return render_template("login.html", mode="register", error="That operator ID is already registered.", username=username, full_name=full_name, next_url=next_url), 409
+
+    now_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    conn.execute(
+        "INSERT INTO users (username, password_hash, full_name, created_at) VALUES (?, ?, ?, ?)",
+        (username, generate_password_hash(password), full_name or username, now_utc),
+    )
+    conn.commit()
+    session["operator"] = username
+    session["operator_name"] = full_name or username
+    return redirect(_safe_next_url(next_url))
+
+
+@app.post("/logout")
+def logout_action():
+    session.clear()
+    return redirect(url_for("login_page"))
+
+
 # ---------------- Pages -----------------------------------------------------
 @app.route("/")
+@login_required
 def index():
     return render_template("index.html", **model_context())
 
 
 @app.route("/history")
+@login_required
 def history():
     return render_template("history.html", **model_context())
 
 
 @app.route("/verify")
+@login_required
 def verify_page():
     preset_id = request.args.get("id", type=int)
     return render_template("verify.html", preset_id=preset_id, **model_context())
 
 
 @app.route("/images/<int:rid>")
+@login_required
 def image(rid: int):
     row = db().execute("SELECT image_path FROM records WHERE id=?", (rid,)).fetchone()
     if row is None or not row["image_path"]:
@@ -482,6 +633,7 @@ def api_health():
 
 
 @app.post("/api/test")
+@login_required
 def api_test():
     if BUNDLE is None:
         return jsonify(error="No trained model found. Run python train.py first, then restart the server."), 503
@@ -494,9 +646,9 @@ def api_test():
     if not is_valid_image_bytes(raw):
         return jsonify(error="The uploaded file could not be decoded as a valid image. Use JPG, PNG, or WebP."), 400
 
-    operator = (request.form.get("operator") or "").strip()[:80]
+    operator = (session.get("operator") or "").strip()[:80]
     if not operator:
-        return jsonify(error="Operator ID / name is required before running analysis."), 400
+        return jsonify(error="Authentication required. Please sign in first."), 401
     digest = sha256_hex(raw)
     ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -514,12 +666,14 @@ def api_test():
     ext = safe_ext(f.filename)
 
     conn = db()
+    last_row = conn.execute("SELECT record_hash FROM records ORDER BY id DESC LIMIT 1").fetchone()
+    prev_hash = last_row["record_hash"] if (last_row and last_row["record_hash"]) else GENESIS_HASH
     cur = conn.execute(
         """
         INSERT INTO records (
             timestamp, operator, result, confidence, sha256, image_path, notes,
-            p_positive, model_name, checks_json, features_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            p_positive, model_name, checks_json, features_json, prev_hash, record_hash
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             ts,
@@ -533,16 +687,19 @@ def api_test():
             BUNDLE.get("model_name"),
             json.dumps(checks) if checks else None,
             json.dumps(features) if features else None,
+            prev_hash,
+            "",
         ),
     )
     rid = cur.lastrowid
+    record_hash = compute_record_hash(prev_hash, rid, ts, operator, out["result"], digest)
     rel_path = os.path.join("data", "images", f"{rid:06d}{ext}")
     abs_path = resolve_image_path(rel_path)
 
     with open(abs_path, "wb") as fh:
         fh.write(raw)
 
-    conn.execute("UPDATE records SET image_path=? WHERE id=?", (rel_path, rid))
+    conn.execute("UPDATE records SET image_path=?, record_hash=? WHERE id=?", (rel_path, record_hash, rid))
     conn.commit()
 
     preview = None
@@ -581,6 +738,7 @@ def api_test():
 
 
 @app.get("/api/records")
+@login_required
 def api_records():
     q = request.args.get("q", "")
     result = request.args.get("result", "")
@@ -644,6 +802,7 @@ def api_records():
 
 
 @app.get("/api/records/<int:rid>")
+@login_required
 def api_record_detail(rid: int):
     row = db().execute("SELECT * FROM records WHERE id=?", (rid,)).fetchone()
     if row is None:
@@ -652,6 +811,7 @@ def api_record_detail(rid: int):
 
 
 @app.get("/api/records/<int:rid>/report.pdf")
+@login_required
 def api_record_pdf(rid: int):
     row = db().execute("SELECT * FROM records WHERE id=?", (rid,)).fetchone()
     if row is None:
@@ -667,6 +827,7 @@ def api_record_pdf(rid: int):
 
 
 @app.get("/api/records/export.csv")
+@login_required
 def api_export_csv():
     q = request.args.get("q", "")
     result = request.args.get("result", "")
@@ -709,6 +870,7 @@ def api_export_csv():
 
 
 @app.get("/api/records/export.json")
+@login_required
 def api_export_json():
     q = request.args.get("q", "")
     result = request.args.get("result", "")
@@ -734,6 +896,7 @@ def api_export_json():
 
 
 @app.post("/api/verify")
+@login_required
 def api_verify():
     rid = request.form.get("record_id", type=int)
     f = request.files.get("image")
@@ -769,6 +932,25 @@ def api_verify():
         image_url=f"/images/{row['id']}",
         report_url=f"/api/records/{row['id']}/report.pdf",
     )
+
+
+@app.get("/api/chain/verify")
+@login_required
+def api_chain_verify():
+    rows = db().execute(
+        "SELECT id, timestamp, operator, result, sha256, prev_hash, record_hash FROM records ORDER BY id ASC"
+    ).fetchall()
+    prev = GENESIS_HASH
+    for r in rows:
+        stored_prev = r["prev_hash"] or ""
+        stored_hash = r["record_hash"] or ""
+        if not hmac.compare_digest(stored_prev, prev):
+            return jsonify(valid=False, total=len(rows), broken_at=r["id"], reason="prev_hash mismatch")
+        expected = compute_record_hash(prev, r["id"], r["timestamp"], r["operator"] or "", r["result"], r["sha256"])
+        if not hmac.compare_digest(stored_hash, expected):
+            return jsonify(valid=False, total=len(rows), broken_at=r["id"], reason="record_hash mismatch")
+        prev = expected
+    return jsonify(valid=True, total=len(rows), head_hash=prev)
 
 
 if __name__ == "__main__":
